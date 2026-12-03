@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>8086 Industrial Sorting Core — Real-Time Embedded Warehouse Automation Simulator</title>
+  <meta name="description" content="Interactive 3D educational simulation of an automated industrial sorting line controlled by Intel 8086 microprocessor, ADC0804 converter, and 8255 PPI interface.">
+  <link rel="stylesheet" href="./src/styles/main.css">
+</head>
+<body>
+  <!-- CRT Scanlines Overlay -->
+  <div class="scan-lines"></div>
+
+  <!-- 3D Three.js WebGL Canvas Container -->
+  <div id="canvas-container"></div>
+
+  <!-- TOP BAR -->
+  <header class="top-bar glass-panel">
+    <div style="display: flex; align-items: center; gap: 12px;">
+      <div>
+        <h1 style="font-size: 11px; font-weight: 800; font-family: var(--font-mono); letter-spacing: 0.15em; color: #fff; margin: 0;">
+          8086 INDUSTRIAL SORTING CORE
+        </h1>
+        <p style="font-size: 7.5px; font-family: var(--font-mono); letter-spacing: 0.1em; color: var(--text-muted); text-transform: uppercase; margin: 0;">
+          Real-Time Embedded Warehouse Automation Simulator
+        </p>
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 12px;">
+      <div style="display: flex; align-items: center; gap: 5px;">
+        <div class="led led-green"></div>
+        <span style="font-size: 8px; font-family: var(--font-mono); color: var(--text-muted); letter-spacing: 0.08em;">SIM ONLINE</span>
+      </div>
+      <div style="font-size: 9px; font-family: var(--font-mono); color: var(--text-dim);" id="beltSpeedDisp">
+        BELT: 1.0 m/s
+      </div>
+      <div id="statusBadge" class="status-badge status-running">
+        RUNNING
+      </div>
+      <div style="font-size: 10px; font-family: var(--font-mono); color: var(--cyan-diag); font-weight: 700; min-width: 95px; text-align: right;" id="sysClock">
+        00:00:00.000
+      </div>
+    </div>
+  </header>
+
+  <!-- MOBILE / TABLET DRAWER TOGGLES -->
+  <button class="mobile-drawer-toggle" id="btnToggleLeft">⚙ DIAGNOSTICS</button>
+  <button class="mobile-drawer-toggle" id="btnToggleRight">📊 METRICS</button>
+
+  <!-- LEFT DIAGNOSTICS PANEL (8086 Registers & Assembly Log) -->
+  <aside class="side-panel left-panel glass-panel" id="leftPanel"></aside>
+
+  <!-- RIGHT METRICS PANEL (Bins, Throughput & History) -->
+  <aside class="side-panel right-panel glass-panel" id="rightPanel"></aside>
+
+  <!-- BOTTOM CONTROL DOCK -->
+  <footer class="bottom-dock glass-panel" id="bottomDock"></footer>
+
+  <!-- SYSTEM BOOT / LOADING SCREEN -->
+  <div class="fixed inset-0" id="loadScreen" style="position: fixed; inset: 0; z-index: 9999; background: var(--bg-primary); display: flex; align-items: center; justify-content: center;">
+    <div style="text-align: center; max-width: 420px; width: 90%;">
+      <div style="width: 14px; height: 14px; background: var(--cyan-diag); border-radius: 50%; margin: 0 auto 16px auto;" class="pulse-glow"></div>
+      <h2 style="font-size: 16px; font-weight: 800; font-family: var(--font-mono); letter-spacing: 0.25em; color: #fff; margin-bottom: 6px;">
+        8086 INDUSTRIAL SORTING CORE
+      </h2>
+      <p style="font-size: 8px; font-family: var(--font-mono); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.12em; margin-bottom: 20px;">
+        Real-Time Embedded Warehouse Automation Simulator
+      </p>
+
+      <div id="loadSteps" style="font-family: var(--font-mono); font-size: 9px; line-height: 1.8; text-align: left; background: rgba(0,0,0,0.4); padding: 12px; border-radius: 6px; border: 1px solid rgba(56,217,255,0.1); margin-bottom: 18px; min-height: 120px;">
+      </div>
+
+      <div class="gauge-bar" style="height: 6px; width: 100%;">
+        <div class="gauge-fill" id="loadBar" style="width: 0%; background: linear-gradient(90deg, var(--cyan-diag), var(--green-cargo)); transition: width 0.2s ease;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WEBGL ERROR FALLBACK -->
+  <div id="webgl-error" style="display: none;">
+    <div class="metric-card" style="max-width: 480px; padding: 24px;">
+      <h3 style="color: var(--red-int); font-family: var(--font-mono); font-size: 14px; margin-bottom: 8px;">
+        WebGL Hardware Acceleration Required
+      </h3>
+      <p style="font-size: 11px; color: var(--text-dim); line-height: 1.6; margin-bottom: 14px;">
+        The 3D interactive warehouse requires WebGL support in your browser. Please ensure hardware acceleration is enabled in your browser settings or try using Google Chrome, Microsoft Edge, or Mozilla Firefox.
+      </p>
+      <button class="ctrl-btn" onclick="location.reload()">RETRY INITIALIZATION</button>
+    </div>
+  </div>
+
+  <!-- Application Bootstrap -->
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
