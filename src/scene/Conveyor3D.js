@@ -100,12 +100,34 @@ export class Conveyor3D {
     belt.receiveShadow = true;
     this.conveyorGroup.add(belt);
 
-    // Rollers along conveyor
-    const rollerGeo = new THREE.CylinderGeometry(0.055, 0.055, W - 0.1, 10);
+    // Rollers along conveyor with longitudinal yellow indicator strips
+    const rc = document.createElement('canvas');
+    rc.width = 256;
+    rc.height = 64;
+    const rx = rc.getContext('2d');
+    rx.fillStyle = '#3a4556';
+    rx.fillRect(0, 0, 256, 64);
+    rx.fillStyle = '#f5c518';
+    const stripeCount = 4;
+    const stripeStep = rc.width / stripeCount;
+    const stripeWidth = 20;
+    for (let s = 0; s < stripeCount; s++) {
+      rx.fillRect(s * stripeStep, 0, stripeWidth, rc.height);
+    }
+    const rollerTexture = new THREE.CanvasTexture(rc);
+    rollerTexture.wrapS = THREE.RepeatWrapping;
+    rollerTexture.wrapT = THREE.ClampToEdgeWrapping;
+
+    const rollerSideMat = new THREE.MeshStandardMaterial({
+      map: rollerTexture,
+      roughness: 0.45,
+      metalness: 0.65,
+    });
+    const rollerGeo = new THREE.CylinderGeometry(0.055, 0.055, W - 0.1, 16);
+    rollerGeo.rotateX(Math.PI / 2);
     for (let i = 0; i < 15; i++) {
       const x = -L / 2 + 0.5 + (i * (L - 1)) / 14;
-      const roller = new THREE.Mesh(rollerGeo, metalMat);
-      roller.rotation.x = Math.PI / 2;
+      const roller = new THREE.Mesh(rollerGeo, [rollerSideMat, metalMat, metalMat]);
       roller.position.set(x, H - 0.01, 0);
       this.conveyorGroup.add(roller);
       this.rollers.push(roller);
@@ -383,7 +405,7 @@ export class Conveyor3D {
         this.beltTexture.offset.x += (speedMps * (dtMs / 1000)) * 0.18;
       }
       this.rollers.forEach(r => {
-        r.rotation.z += (speedMps * (dtMs / 1000)) * 4.0;
+        r.rotation.z -= (speedMps * (dtMs / 1000)) * 4.0;
       });
       if (this.motorLedMesh) {
         this.motorLedMesh.material.emissiveIntensity = 1.5;
