@@ -32,6 +32,7 @@ export class CPU8086 {
     // CPU execution status
     this.halted = false;
     this.cycleCount = 0;
+    this.lastExecuted = null;
 
     // Reset CPU to clean power-on state
     this.reset();
@@ -44,10 +45,23 @@ export class CPU8086 {
     this.memory.fill(0);
     this.halted = false;
     this.cycleCount = 0;
+    this.lastExecuted = null;
     this.executionLog = [];
 
     // Initialize Interrupt Vector Table (IVT) in memory (0000:0000 to 0000:03FF)
     this._initVectorTable();
+  }
+
+  getNextInstruction() {
+    const ip = this.registers.IP;
+    const inst = this.instructions.get(ip);
+    return {
+      cs: this.registers.CS,
+      ip,
+      mnemonic: inst ? inst.mnemonic : 'NOP',
+      comment: inst ? inst.comment : '',
+      exists: Boolean(inst),
+    };
   }
 
   /**
@@ -155,6 +169,12 @@ export class CPU8086 {
     // 1. Service any pending interrupts first if CPU is not in an interrupt lockout
     if (this.interruptController.checkAndAcknowledge()) {
       const active = this.interruptController.activeInterrupt;
+      this.lastExecuted = {
+        cs: this.registers.CS,
+        ip: this.registers.IP,
+        mnemonic: `INT ${toHex(active.vector, 2)}`,
+        comment: active.source,
+      };
       this.addLog({
         type: 'int',
         text: `INT ${toHex(active.vector, 2)} : ${active.source} invoked (Vector Table -> CS:${toHex(this.registers.CS)} IP:${toHex(this.registers.IP)})`,
@@ -167,6 +187,7 @@ export class CPU8086 {
       return false;
     }
 
+    const currentCS = this.registers.CS;
     const currentIP = this.registers.IP;
     const inst = this.instructions.get(currentIP);
 
@@ -182,6 +203,12 @@ export class CPU8086 {
     // Execute instruction
     try {
       inst.execute(this);
+      this.lastExecuted = {
+        cs: currentCS,
+        ip: currentIP,
+        mnemonic: inst.mnemonic,
+        comment: inst.comment || '',
+      };
     } catch (err) {
       console.error(`CPU execution error at ${toHex(this.registers.CS)}:${toHex(currentIP)}:`, err);
       this.addLog({

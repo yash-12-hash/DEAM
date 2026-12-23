@@ -91,6 +91,7 @@ DEAM/
 │   │
 │   ├── ui/
 │   │   ├── Dashboard.js         # Master UI coordinator with throttled DOM painting
+│   │   ├── DEAMMonitorPanel.js  # DEAM Monitor (CPU Stepping, Digital Logic, Fault Testing)
 │   │   ├── RegisterPanel.js     # 8086 Register grid & peripheral telemetry
 │   │   ├── AssemblyLog.js       # Streaming assembly instruction log
 │   │   ├── MetricsPanel.js      # Sorting counters, gauges, and recent history
@@ -122,8 +123,8 @@ The 8086 CPU communicates with peripherals via dedicated I/O ports (`IN` and `OU
 | Port Address | Device | Direction | Purpose / Bit Allocation |
 |---|---|---|---|
 | `00H` | 8255 PPI Port A | Output | **Motor Control:**<br>• Bit 0: Motor Run (`1` = ON, `0` = STOP)<br>• Bit 1: Motor Direction (`1` = Forward)<br>• Bit 2: Scanner Strobe Enable<br>• Bit 7: System Ready Indicator |
-| `01H` | 8255 PPI Port B | Output | **Diverter Gate Solenoids:**<br>• Bit 0: Gate 1 Solenoid (`1` = Open Gate 1)<br>• Bit 1: Gate 2 Solenoid (`1` = Open Gate 2) |
-| `02H` | 8255 PPI Port C | Input | **Sensors & Feedback:**<br>• Bit 0: IR Break-Beam Sensor (`1` = Beam Broken)<br>• Bit 1: ADC0804 INTR (`0` = Conversion Ready)<br>• Bit 2: Gate 1 Limit Switch<br>• Bit 3: Gate 2 Limit Switch<br>• Bit 7: Emergency Stop Switch (`1` = Latched E-Stop) |
+| `01H` | 8255 PPI Port B | Output | **Diverter Gate Solenoids & Route:**<br>• Bit 0 (`01H`): Gate 1 Solenoid (Light → Bin 1)<br>• Bit 1 (`02H`): Gate 2 Solenoid (Medium → Bin 2)<br>• Bit 2 (`04H`): Straight Run-Off to Bin 3 (Heavy) |
+| `02H` | 8255 PPI Port C | Input | **Sensors & Feedback:**<br>• Bit 0 (`01H`): IR Break-Beam Sensor (`1` = Beam Broken)<br>• Bit 1 (`02H`): ADC0804 INTR (`0` = Conversion Ready)<br>• Bit 2 (`04H`): Gate 1 Limit Switch<br>• Bit 3 (`08H`): Gate 2 Limit Switch<br>• Bit 4 (`10H`): Conveyor Jam Fault Active<br>• Bit 5 (`20H`): Diverter Gate Failure Active<br>• Bit 7 (`80H`): Emergency Stop Switch (`1` = Latched E-Stop) |
 | `03H` | 8255 PPI Control | Output | Mode definition register (Initialized to `89H` for Mode 0: Port A Out, Port B Out, Port C In). |
 | `04H` | ADC0804 Data Bus | Input | 8-bit latched digital conversion result (`00H` to `FFH`). |
 | `05H` | ADC0804 Control | Output | Bit 0: `WR` Strobe pulse initiating conversion. |
@@ -146,9 +147,9 @@ $$\text{Weight (kg)} = \frac{\text{ADC Value}}{255} \times 8.00\text{ kg}$$
 
 | Category | ADC Range (Hex) | ADC Range (Dec) | Simulated Weight | Target Destination | Accent Color |
 |---|---|---|---|---|---|
-| **Light** | `00H` – `54H` | 0 – 84 | `< 2.00 kg` | **Bin 1** (Via Gate 1) | Blue (`#258bff`) |
-| **Medium** | `55H` – `AAH` | 85 – 170 | `2.00 kg` – `5.00 kg` | **Bin 2** (Via Gate 2) | Amber (`#ffad32`) |
-| **Heavy** | `ABH` – `FFH` | 171 – 255 | `> 5.00 kg` | **Bin 3** (End of Belt) | Green (`#42e58a`) |
+| **Light** | `00H` – `3FH` | 0 – 63 | `< 2.00 kg` (0.00 – 1.98 kg) | **Bin 1** (Via Gate 1) | Blue (`#258bff`) |
+| **Medium** | `40H` – `9FH` | 64 – 159 | `2.00 kg` to `< 5.00 kg` (2.01 – 4.99 kg) | **Bin 2** (Via Gate 2) | Amber (`#ffad32`) |
+| **Heavy** | `A0H` – `FFH` | 160 – 255 | `5.00 kg` – `8.00 kg` (5.02 – 8.00 kg) | **Bin 3** (End of Belt) | Green (`#42e58a`) |
 
 ---
 
@@ -254,6 +255,50 @@ graph TD
 
 ---
 
-## 10. License
+## 10. DEAM Project Upgrades & What Changed
+
+1. **8086-Controlled Sorting Execution (`AssemblyProgram.js`, `SortingController.js`):**
+   - Removed the JavaScript classification shortcut so sorting decisions are executed exclusively by the 8086 assembly ISR (`INT 09H` at `CS:0800 IP:0300`) using `IN AL, 04H`, `MOV BL, AL`, `CMP AL, 40H`, `JB`, `CMP AL, A0H`, `JB`, `MOV DX, ...`, and `OUT 01H, AL` to 8255 PPI Port B.
+   - Calibrated ADC thresholds to `40H` (64 dec = `2.01 kg`, boundary for 2 kg) and `A0H` (160 dec = `5.02 kg`, boundary for 5 kg) on the 0–8 kg linear scale (`3FH` = `1.98 kg` < 2 kg, `9FH` = `4.99 kg` < 5 kg).
+   - Fixed the 3D conveyor rollers in `Conveyor3D.js` to rotate around their own longitudinal axis with yellow indicator stripes.
+
+2. **DEAM Monitor Panel (`DEAMMonitorPanel.js`):**
+   - **CPU Section:** Shows last executed instruction, next queued instruction, CPU state, key registers (`AX`, `BX`, `DX`, `IP`), live flags (`CF`, `ZF`, `SF`, `OF`, `PF`, `IF`), I/O ports (`00H`, `01H`, `02H`, `04H`), **Pause**, **Step Instr**, and **Auto-Pause on Sort ISR (INT 09H)** for viva stepping.
+   - **Digital Logic Section:** Displays the live simulated 8-bit ADC output in binary (`D7..D0`), hex, decimal, and kg, three mutually exclusive category LEDs (all off before a valid package sample), a live 2-comparator diagram (`C1: ADC < 40H`, `C2: ADC < A0H`), and a highlighted truth table.
+   - **Fault Testing Section:** Adds **Simulate Conveyor Jam** (stops motor and displays fault message), **Simulate Gate Failure** (blocks sorting completion so packages are marked failed rather than sorted), and **Reset Fault** (restores normal operation only after clearing active faults), while keeping **E-STOP** independent and functional.
+
+---
+
+## 11. Professor / Viva Demonstration Sequence
+
+1. **Normal 8086 Sorting Across All Three Bins:**
+   - Select `FORCE LIGHT (<2kg)` and press **SPAWN** (or `Space`). Point out `INT 08H` on the IR beam, `ADC0804` conversion (~350ms), `INT 09H` execution, the **LIGHT** LED + `C1=1, C2=1` truth table row, and Gate 1 routing into **Bin 1**.
+   - Repeat with `FORCE MEDIUM (2-<5kg)` (Bin 2) and `FORCE HEAVY (5-8kg)` (Bin 3).
+2. **Instruction-by-Instruction Viva Walkthrough:**
+   - Check **Auto-Pause on Sort ISR (INT 09H)** in the **DEAM Monitor** panel and spawn a package.
+   - When the simulation auto-pauses at `0800:0300 IN AL, 04H`, click **STEP INSTR** repeatedly to walk through:
+     - `IN AL, 04H` (reads 8-bit ADC output into `AL` and updates Digital Logic binary bits)
+     - `CMP AL, 40H` and `JB` (shows `CF` flag deciding `< 2 kg`)
+     - `CMP AL, A0H` and `JB` (shows `CF` flag deciding `2 to < 5 kg` vs `5–8 kg`)
+     - `OUT 01H, AL` (writes `01H`/`02H`/`04H` to 8255 PPI Port B and lights the package's bin LED)
+     - `IRET` (returns CPU to `HLT`)
+   - Click **RESUME** so the package completes its path into the bin.
+3. **Fault Demonstration & Emergency Stop:**
+   - Click **CONVEYOR JAM**: show the conveyor stops immediately, Port C bit 4 goes high, and **RESUME** will not restart the belt until **RESET FAULT** is clicked.
+   - Click **GATE FAILURE** and spawn a Light package: show it is blocked at Gate 1 (`SORT_FAILED`) and **Bin 1 / Total** counts do not increment. Click **RESET FAULT** to clear the failed package and restore normal sorting.
+   - Press **E-STOP** (`E`): show `NMI (INT 02H)` halts the CPU, turns on the rotating red warehouse beacon, and requires explicit **RESUME** (`R`).
+
+---
+
+## 12. Honest Simulation Limitations
+
+- **Software Hardware Models:** The 8086 CPU, ADC0804, and 8255 PPI are educational JavaScript behavioral models, not cycle-accurate silicon emulators or physical hardware drivers. Only the instruction subset required by the control program is implemented.
+- **Discrete 8-Bit Weight Quantization:** On an 8-bit ADC (`0..255`) scaled to `0.00–8.00 kg` (`~0.0314 kg/step`), `2.00 kg` (`63.75`) and `5.00 kg` (`159.375`) fall between integer counts; therefore `0x3F` (`1.98 kg`) / `0x40` (`2.01 kg`) and `0x9F` (`4.99 kg`) / `0xA0` (`5.02 kg`) are used as the exact integer thresholds.
+- **Simulated Timing:** Conversion time (`350ms`), gate travel, and belt physics run against clamped browser animation frames (`max 100ms dt`), not real-time hardware interrupts or PLC scan cycles.
+- **Headless Tests vs. WebGL UI:** Automated Vitest unit tests verify CPU instructions, calibrated boundaries, sorting lifecycle, faults, and persistence in Node.js; Three.js WebGL rendering requires a browser with hardware acceleration.
+
+---
+
+## 13. License
 
 Developed for educational demonstration of microprocessor architecture and embedded automation. MIT License.

@@ -34,7 +34,20 @@ export class SortingController {
     this.packageQueue = packageQueue;
     this.packageFactory = packageFactory;
 
+    this.activeClassifyingPackage = null;
+    this.breakOnSortIsr = false;
+
+    this.faults = {
+      conveyorJam: false,
+      gateFailure: false,
+      message: null,
+    };
+
     this._setupHardwareBinding();
+  }
+
+  get hasActiveFault() {
+    return this.faults.conveyorJam || this.faults.gateFailure;
   }
 
   /**
@@ -46,21 +59,48 @@ export class SortingController {
       read: () => this.ppi.readPortA(),
       write: (val) => {
         this.ppi.writePortA(val);
-        const motorRun = (val & SIM_CONFIG.PPI_PORT_A_BITS.MOTOR_RUN) !== 0;
+        const motorRun =
+          !this.faults.conveyorJam &&
+          !this.clock.isEmergencyStopped &&
+          (val & SIM_CONFIG.PPI_PORT_A_BITS.MOTOR_RUN) !== 0;
         this.conveyor.setMotorRunning(motorRun);
       },
     });
 
-    // Port 0x01: PPI Port B (Diverter Actuators)
+    // Port 0x01: PPI Port B (Diverter Actuators & 8086 Sorting Output)
     this.cpu.registerPort(SIM_CONFIG.IO_PORTS.PPI_PORT_B, {
       read: () => this.ppi.readPortB(),
       write: (val) => {
         this.ppi.writePortB(val);
-        if ((val & SIM_CONFIG.PPI_PORT_B_BITS.GATE_1_OPEN) !== 0) {
-          this.diverters.gate1.targetAngle = SIM_CONFIG.GATE_MAX_ANGLE;
-        }
-        if ((val & SIM_CONFIG.PPI_PORT_B_BITS.GATE_2_OPEN) !== 0) {
-          this.diverters.gate2.targetAngle = SIM_CONFIG.GATE_MAX_ANGLE;
+
+        // Apply 8086 sorting decision strictly from CPU OUT 01H, AL instruction
+        const pkg = this.activeClassifyingPackage;
+        if (pkg && pkg.stage === PACKAGE_STAGE.ADC_CONVERSION) {
+          let cpuBin = null;
+          let cpuCategory = null;
+          if ((val & SIM_CONFIG.PPI_PORT_B_BITS.GATE_1_OPEN) !== 0) {
+            cpuBin = 0;
+            cpuCategory = 'LIGHT';
+          } else if ((val & SIM_CONFIG.PPI_PORT_B_BITS.GATE_2_OPEN) !== 0) {
+            cpuBin = 1;
+            cpuCategory = 'MEDIUM';
+          } else if ((val & SIM_CONFIG.PPI_PORT_B_BITS.ROUTE_BIN_3) !== 0) {
+            cpuBin = 2;
+            cpuCategory = 'HEAVY';
+          }
+
+          if (cpuBin !== null) {
+            pkg.assignedBin = cpuBin;
+            pkg.assignedCategory = cpuCategory;
+            pkg.classifiedByCpu = true;
+            this.activeClassifyingPackage = null;
+            pkg.transitionTo(PACKAGE_STAGE.CLASSIFIED);
+
+            this.cpu.addLog({
+              type: 'branch',
+              text: `; 8086 Port B=${val.toString(16).toUpperCase().padStart(2, '0')}H => ${pkg.id} assigned ${cpuCategory} (BIN ${cpuBin + 1})`,
+            });
+          }
         }
       },
     });
@@ -176,22 +216,41 @@ export class SortingController {
         case PACKAGE_STAGE.SCANNING:
           pkg.progress += deltaProgress;
           if (pkg.progress >= SIM_CONFIG.POS_SCANNER - 0.01) {
-            pkg.progress = SIM_CONFIG.POS_SCANNER;
-            pkg.transitionTo(PACKAGE_STAGE.ADC_CONVERSION);
-            // Present analog weight to ADC0804 and trigger WR strobe
-            this.adc.setAnalogInput(pkg.adcValue, pkg);
-            this.adc.strobeWR();
+            // Wait until ADC0804 and CPU classifier are idle for this package
+            if (this.adc.state === ADC_STATE.IDLE && !this.activeClassifyingPackage) {
+              pkg.progress = SIM_CONFIG.POS_SCANNER;
+              pkg.transitionTo(PACKAGE_STAGE.ADC_CONVERSION);
+              this.activeClassifyingPackage = pkg;
+              // Present analog weight to ADC0804 and trigger WR strobe via Port 05H
+              this.adc.setAnalogInput(pkg.adcValue, pkg);
+              this.cpu.outPort(SIM_CONFIG.IO_PORTS.ADC_CTRL, 0x01);
+            } else {
+              pkg.progress = Math.min(pkg.progress, SIM_CONFIG.POS_SCANNER - 0.015);
+            }
           }
           break;
 
         case PACKAGE_STAGE.ADC_CONVERSION:
-          // Package rests momentarily on weighing head during conversion
-          if (this.adc.state === ADC_STATE.RESULT_READY) {
-            // Read ADC data into CPU and run genuine 8086 comparison instructions
-            pkg.transitionTo(PACKAGE_STAGE.CLASSIFIED);
+          // Package rests on weighing head while ADC converts (~350ms) and 8086 ISR executes
+          if (this.adc.state === ADC_STATE.RESULT_READY && !pkg.adcInterruptRequested) {
+            pkg.adcInterruptRequested = true;
+            this.state.interruptCount++;
+            this.cpu.triggerInterrupt(
+              SIM_CONFIG.INTERRUPT_VECTORS.ADC_COMPLETE,
+              `ADC Ready (${pkg.id})`,
+              { packageId: pkg.id }
+            );
 
-            // Execute 8086 instruction burst to process the reading
-            this._executeCpuSortingBurst(pkg);
+            // Optional viva mode: acknowledge INT 09H (IP -> 0300H) and pause before first ISR instruction
+            if (this.breakOnSortIsr) {
+              let guard = 0;
+              while (this.cpu.registers.IP !== 0x0300 && guard < 16) {
+                if (!this.cpu.step()) break;
+                guard++;
+              }
+              this.pauseSimulation();
+              return;
+            }
           }
           break;
 
@@ -199,10 +258,19 @@ export class SortingController {
           pkg.transitionTo(PACKAGE_STAGE.APPROACHING_GATE);
           break;
 
-        case PACKAGE_STAGE.APPROACHING_GATE:
+        case PACKAGE_STAGE.APPROACHING_GATE: {
+          if (pkg.assignedBin === null) {
+            break;
+          }
           pkg.progress += deltaProgress;
 
-          if (pkg.targetBin === 0 && pkg.progress >= SIM_CONFIG.POS_GATE_1 - 0.02) {
+          if (pkg.assignedBin === 0 && pkg.progress >= SIM_CONFIG.POS_GATE_1 - 0.02) {
+            if (this.faults.gateFailure) {
+              if (pkg.progress >= SIM_CONFIG.POS_GATE_1) {
+                this._failPackageAtGate(pkg, 'Gate 1');
+              }
+              break;
+            }
             // Gate 1 (Light package)
             const gate1 = this.diverters.gate1;
             gate1.openForPackage(pkg.id);
@@ -210,7 +278,13 @@ export class SortingController {
               pkg.transitionTo(PACKAGE_STAGE.DIVERTING);
               pkg.divertProgress = 0.0;
             }
-          } else if (pkg.targetBin === 1 && pkg.progress >= SIM_CONFIG.POS_GATE_2 - 0.02) {
+          } else if (pkg.assignedBin === 1 && pkg.progress >= SIM_CONFIG.POS_GATE_2 - 0.02) {
+            if (this.faults.gateFailure) {
+              if (pkg.progress >= SIM_CONFIG.POS_GATE_2) {
+                this._failPackageAtGate(pkg, 'Gate 2');
+              }
+              break;
+            }
             // Gate 2 (Medium package)
             const gate2 = this.diverters.gate2;
             gate2.openForPackage(pkg.id);
@@ -218,32 +292,49 @@ export class SortingController {
               pkg.transitionTo(PACKAGE_STAGE.DIVERTING);
               pkg.divertProgress = 0.0;
             }
-          } else if (pkg.targetBin === 2 && pkg.progress >= SIM_CONFIG.POS_GATE_3) {
+          } else if (pkg.assignedBin === 2 && pkg.progress >= SIM_CONFIG.POS_GATE_3) {
+            if (this.faults.gateFailure) {
+              this._failPackageAtGate(pkg, 'Bin 3 Chute');
+              break;
+            }
             // Gate 3 (Heavy package -> direct run-off into Bin 3)
             pkg.transitionTo(PACKAGE_STAGE.BINNING);
           }
           break;
+        }
 
-        case PACKAGE_STAGE.DIVERTING:
+        case PACKAGE_STAGE.DIVERTING: {
+          if (this.faults.gateFailure) {
+            const gate = pkg.assignedBin === 0 ? this.diverters.gate1 : this.diverters.gate2;
+            gate.releasePackage(pkg.id);
+            this._failPackageAtGate(pkg, `Gate ${pkg.assignedBin + 1}`);
+            break;
+          }
           // Lateral diversion movement along chute into bin
           const divertDurationMs = SIM_CONFIG.GATE_DIVERSION_TRAVEL_MS;
           pkg.divertProgress = Math.min(1.0, pkg.stageTimerMs / divertDurationMs);
 
           if (pkg.divertProgress >= 1.0) {
             // Released by gate actuator
-            const gate = pkg.targetBin === 0 ? this.diverters.gate1 : this.diverters.gate2;
+            const gate = pkg.assignedBin === 0 ? this.diverters.gate1 : this.diverters.gate2;
             gate.releasePackage(pkg.id);
             pkg.transitionTo(PACKAGE_STAGE.BINNING);
           }
           break;
+        }
 
         case PACKAGE_STAGE.BINNING:
+          if (this.faults.gateFailure) {
+            this._failPackageAtGate(pkg, 'Diverter/Chute');
+            break;
+          }
           // Settle into bin container
           if (pkg.stageTimerMs >= 450) {
             this._completePackage(pkg);
           }
           break;
 
+        case PACKAGE_STAGE.SORT_FAILED:
         case PACKAGE_STAGE.COMPLETED:
         default:
           break;
@@ -277,83 +368,177 @@ export class SortingController {
   }
 
   /**
-   * Run 8086 instructions for the package ADC classification and gate actuation.
-   * @param {Package} pkg
-   */
-  _executeCpuSortingBurst(pkg) {
-    // Read ADC data into AL register
-    const adcByte = this.adc.strobeRD();
-    this.cpu.registers.AL = adcByte;
-    this.cpu.registers.BL = adcByte;
-
-    // Run CMP AL, 55H and branch
-    this.cpu.flags.computeSub(adcByte, 0x55, false);
-
-    if (this.cpu.flags.CF) {
-      // Light package (< 55H): route to Bin 1
-      this.cpu.registers.DX = 0x0001;
-      this.cpu.outPort(SIM_CONFIG.IO_PORTS.PPI_PORT_B, 0x01); // Energize Gate 1
-      this.cpu.addLog({
-        type: 'branch',
-        text: `CMP AL, 55H -> CF=1 (ADC ${adcByte.toString(16).toUpperCase()}H < 55H) => ROUTE_LIGHT (BIN 1)`,
-      });
-    } else {
-      // Check Medium vs Heavy: CMP AL, ABH
-      this.cpu.flags.computeSub(adcByte, 0xAB, false);
-      if (this.cpu.flags.CF) {
-        // Medium package (55H <= ADC < ABH): route to Bin 2
-        this.cpu.registers.DX = 0x0002;
-        this.cpu.outPort(SIM_CONFIG.IO_PORTS.PPI_PORT_B, 0x02); // Energize Gate 2
-        this.cpu.addLog({
-          type: 'branch',
-          text: `CMP AL, 0ABH -> CF=1 (ADC ${adcByte.toString(16).toUpperCase()}H < ABH) => ROUTE_MEDIUM (BIN 2)`,
-        });
-      } else {
-        // Heavy package (ADC >= ABH): route to Bin 3
-        this.cpu.registers.DX = 0x0003;
-        this.cpu.addLog({
-          type: 'branch',
-          text: `CMP AL, 0ABH -> CF=0 (ADC ${adcByte.toString(16).toUpperCase()}H >= ABH) => ROUTE_HEAVY (BIN 3)`,
-        });
-      }
-    }
-  }
-
-  /**
-   * Advance CPU by stepping instruction executor.
+   * Advance CPU by stepping instruction executor (executes genuine AssemblyProgram instructions).
+   * Note: Do not pre-check `!this.cpu.halted` because `cpu.step()` wakes a halted CPU on pending interrupts.
    */
   _stepCpuExecution() {
     let steps = 0;
-    while (!this.cpu.halted && steps < 5) {
+    while (steps < 16) {
       if (!this.cpu.step()) break;
       steps++;
     }
   }
 
   /**
+   * Execute a single 8086 instruction (used for viva Pause + Step walkthrough).
+   * @returns {boolean}
+   */
+  stepCpuInstruction() {
+    return this.cpu.step();
+  }
+
+  /**
+   * Mark a package as failed due to gate failure without recording a successful sort.
+   */
+  _failPackageAtGate(pkg, gateLabel) {
+    if (pkg.stage === PACKAGE_STAGE.SORT_FAILED) return;
+    pkg.sortFailed = true;
+    pkg.transitionTo(PACKAGE_STAGE.SORT_FAILED);
+    this.faults.message = `GATE FAILURE: ${pkg.id} blocked at ${gateLabel} — package NOT sorted`;
+    this.cpu.addLog({
+      type: 'fault',
+      text: `FAULT: ${pkg.id} failed at ${gateLabel} — excluded from sorted bin counts`,
+    });
+    if (this.eventBus) {
+      this.eventBus.emit('simulation:fault', {
+        type: 'GATE_FAILURE',
+        message: this.faults.message,
+      });
+    }
+  }
+
+  /**
    * Finalize package delivery into destination bin.
-   * Increments single bin count exactly once.
+   * Increments single bin count exactly once (blocked if gate fault or unclassified).
    * @param {Package} pkg
    */
   _completePackage(pkg) {
     if (pkg.stage === PACKAGE_STAGE.COMPLETED) return;
+    if (this.faults.gateFailure || pkg.sortFailed || pkg.assignedBin === null) {
+      return;
+    }
 
     pkg.transitionTo(PACKAGE_STAGE.COMPLETED);
     const durationSec = Number(((Date.now() - pkg.spawnTimestamp) / 1000.0).toFixed(1));
+    const binIndex = pkg.assignedBin;
+    const category = pkg.assignedCategory;
 
     this.state.recordPackageCompletion({
       id: pkg.id,
       adc: pkg.adcValue,
       kg: pkg.weightKg,
-      binIndex: pkg.targetBin,
-      category: pkg.category,
+      binIndex,
+      category,
       processingDurationSec: durationSec,
     });
 
     this.cpu.addLog({
       type: 'done',
-      text: `; ${pkg.id} sorted to ${pkg.category} (BIN ${pkg.targetBin + 1}) in ${durationSec}s`,
+      text: `; ${pkg.id} sorted to ${category} (BIN ${binIndex + 1}) in ${durationSec}s`,
     });
+  }
+
+  /**
+   * Simulate a Conveyor Jam fault: stops the belt motor and reports fault message.
+   */
+  simulateConveyorJam() {
+    if (this.faults.conveyorJam) {
+      return { success: false, reason: 'Conveyor jam fault already active' };
+    }
+    this.faults.conveyorJam = true;
+    this.faults.message = 'CONVEYOR JAM: Belt stalled — clear obstruction and click Reset Fault';
+    this.state.faultCount++;
+    this.conveyor.setMotorRunning(false);
+    this.ppi.setPortCInputBit(SIM_CONFIG.PPI_PORT_C_BITS.CONVEYOR_JAM, true);
+    this.ppi.writePortA(this.ppi.readPortA() & ~SIM_CONFIG.PPI_PORT_A_BITS.MOTOR_RUN);
+
+    this.cpu.addLog({
+      type: 'fault',
+      text: 'FAULT: CONVEYOR JAM — Belt motor stopped (Port C bit 4 = 1)',
+    });
+    this.state.saveToStorage();
+
+    if (this.eventBus) {
+      this.eventBus.emit('simulation:fault', {
+        type: 'CONVEYOR_JAM',
+        message: this.faults.message,
+      });
+    }
+    return { success: true, message: this.faults.message };
+  }
+
+  /**
+   * Simulate a Diverter Gate Failure fault: prevents packages from being marked sorted.
+   */
+  simulateGateFailure() {
+    if (this.faults.gateFailure) {
+      return { success: false, reason: 'Gate failure fault already active' };
+    }
+    this.faults.gateFailure = true;
+    this.faults.message = 'GATE FAILURE: Diverter actuator fault — packages cannot be marked sorted';
+    this.state.faultCount++;
+    this.ppi.setPortCInputBit(SIM_CONFIG.PPI_PORT_C_BITS.GATE_FAILURE, true);
+    this.diverters.gate1.targetAngle = 0.0;
+    this.diverters.gate2.targetAngle = 0.0;
+
+    this.cpu.addLog({
+      type: 'fault',
+      text: 'FAULT: GATE FAILURE — Diverter solenoid stuck (Port C bit 5 = 1)',
+    });
+    this.state.saveToStorage();
+
+    if (this.eventBus) {
+      this.eventBus.emit('simulation:fault', {
+        type: 'GATE_FAILURE',
+        message: this.faults.message,
+      });
+    }
+    return { success: true, message: this.faults.message };
+  }
+
+  /**
+   * Clear active faults and restore normal operation (only after faults are cleared).
+   */
+  resetFault() {
+    if (!this.hasActiveFault) {
+      return { success: false, reason: 'No active fault to clear' };
+    }
+
+    this.faults.conveyorJam = false;
+    this.faults.gateFailure = false;
+    this.faults.message = null;
+
+    this.ppi.setPortCInputBit(SIM_CONFIG.PPI_PORT_C_BITS.CONVEYOR_JAM, false);
+    this.ppi.setPortCInputBit(SIM_CONFIG.PPI_PORT_C_BITS.GATE_FAILURE, false);
+
+    // Discard any packages halted in SORT_FAILED so they are never counted as sorted
+    const failed = this.packageQueue.getAll().filter(p => p.stage === PACKAGE_STAGE.SORT_FAILED);
+    for (const pkg of failed) {
+      if (this.activeClassifyingPackage && this.activeClassifyingPackage.id === pkg.id) {
+        this.activeClassifyingPackage = null;
+      }
+      this.packageQueue.remove(pkg.id);
+    }
+
+    // Restore motor only if not in Emergency Stop or manual Pause
+    if (!this.clock.isEmergencyStopped && !this.clock.isPaused) {
+      this.conveyor.setMotorRunning(true);
+      this.cpu.outPort(SIM_CONFIG.IO_PORTS.PPI_PORT_A, SIM_CONFIG.PPI_PORT_A_BITS.MOTOR_RUN);
+      this.cpu.addLog({
+        type: 'done',
+        text: '; FAULT CLEARED — Conveyor and gates restored to normal operation',
+      });
+    } else {
+      this.cpu.addLog({
+        type: 'done',
+        text: '; FAULT CLEARED — Resume or clear E-Stop to restart belt',
+      });
+    }
+
+    if (this.eventBus) {
+      this.eventBus.emit('simulation:fault_cleared');
+    }
+    return { success: true };
   }
 
   /**
@@ -363,9 +548,11 @@ export class SortingController {
     this.clock.emergencyStop();
     this.state.eStopCount++;
     this.conveyor.setMotorRunning(false);
+    this.ppi.setPortCInputBit(SIM_CONFIG.PPI_PORT_C_BITS.ESTOP_SIGNAL, true);
 
     // Trigger 8086 NMI (Vector 2)
     this.cpu.triggerNMI('EMERGENCY_STOP');
+    this._stepCpuExecution();
 
     // Safe stop policy: de-energize gate solenoids, freeze belt
     this.diverters.gate1.targetAngle = 0.0;
@@ -378,21 +565,32 @@ export class SortingController {
 
   /**
    * Resume from Emergency Stop / Pause.
+   * Will NOT restore conveyor motor while a Conveyor Jam fault remains active.
    */
   resumeSimulation() {
     if (this.clock.isEmergencyStopped) {
       this.clock.clearEmergencyStop(); // Clears E-stop latch to PAUSED
+      this.ppi.setPortCInputBit(SIM_CONFIG.PPI_PORT_C_BITS.ESTOP_SIGNAL, false);
     }
 
     this.clock.start();
-    this.conveyor.setMotorRunning(true);
-    this.cpu.registers.AL = 0x01;
-    this.cpu.outPort(SIM_CONFIG.IO_PORTS.PPI_PORT_A, 0x01); // Re-energize motor via PPI
 
-    this.cpu.addLog({
-      type: 'done',
-      text: '; System resumed — Conveyor motor energized (Port A bit 0 = 1)',
-    });
+    if (this.faults.conveyorJam) {
+      // Keep motor stopped until Reset Fault clears the jam
+      this.conveyor.setMotorRunning(false);
+      this.cpu.addLog({
+        type: 'fault',
+        text: '; Resume blocked on motor — Conveyor Jam still active (use Reset Fault)',
+      });
+    } else {
+      this.conveyor.setMotorRunning(true);
+      this.cpu.registers.AL = 0x01;
+      this.cpu.outPort(SIM_CONFIG.IO_PORTS.PPI_PORT_A, 0x01); // Re-energize motor via PPI
+      this.cpu.addLog({
+        type: 'done',
+        text: '; System resumed — Conveyor motor energized (Port A bit 0 = 1)',
+      });
+    }
 
     if (this.eventBus) {
       this.eventBus.emit('simulation:resumed');
@@ -414,6 +612,11 @@ export class SortingController {
    * @param {boolean} clearPersisted
    */
   resetSimulation(clearPersisted = false) {
+    this.activeClassifyingPackage = null;
+    this.faults.conveyorJam = false;
+    this.faults.gateFailure = false;
+    this.faults.message = null;
+
     this.clock.reset();
     this.state.reset(clearPersisted);
     this.packageQueue.reset();

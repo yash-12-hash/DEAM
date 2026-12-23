@@ -21,6 +21,18 @@ export function toHex(val, width = 4, suffix = true) {
 }
 
 /**
+ * Format an 8-bit integer as an 8-character binary string (MSB to LSB).
+ * @param {number} val
+ * @returns {string} E.g., "01000000"
+ */
+export function toBinary8(val) {
+  if (typeof val !== 'number' || isNaN(val)) {
+    return '00000000';
+  }
+  return (Math.floor(Math.abs(val)) & 0xFF).toString(2).padStart(8, '0');
+}
+
+/**
  * Convert 8-bit ADC integer value (0x00 to 0xFF) to simulated physical weight in kg.
  * Educational calibration: 0x00 = 0.00 kg, 0xFF = 8.00 kg.
  * @param {number} adc - 8-bit ADC value (0-255)
@@ -44,10 +56,10 @@ export function formatKg(adc) {
  * Pure weight classification function.
  * Must be the single source of truth for all threshold comparisons across the application.
  *
- * Boundaries:
- * - 0x00 <= ADC <= 0x54: LIGHT, Bin 1 (Blue), < 2.0 kg
- * - 0x55 <= ADC <= 0xAA: MEDIUM, Bin 2 (Amber), 2.0 kg to 5.0 kg
- * - 0xAB <= ADC <= 0xFF: HEAVY, Bin 3 (Green), > 5.0 kg
+ * Boundaries (calibrated to 2.0 kg and 5.0 kg on 0-8 kg scale):
+ * - 0x00 <= ADC <= 0x3F: LIGHT, Bin 1 (Blue), < 2.0 kg (0.00 - 1.98 kg)
+ * - 0x40 <= ADC <= 0x9F: MEDIUM, Bin 2 (Amber), 2.0 kg to < 5.0 kg (2.01 - 4.99 kg)
+ * - 0xA0 <= ADC <= 0xFF: HEAVY, Bin 3 (Green), 5.0 kg to 8.0 kg (5.02 - 8.00 kg)
  *
  * @param {number} adc - 8-bit ADC value (0 - 255)
  * @returns {{ binIndex: number, binNumber: number, category: string, label: string, colorHex: string }}
@@ -57,7 +69,7 @@ export function classifyWeight(adc) {
   const { THRESHOLD_LIGHT_MEDIUM, THRESHOLD_MEDIUM_HEAVY } = SIM_CONFIG.WEIGHT_CALIBRATION;
 
   if (val < THRESHOLD_LIGHT_MEDIUM) {
-    // 0x00 - 0x54: Bin 1 (Light)
+    // 0x00 - 0x3F: Bin 1 (Light)
     return {
       binIndex: 0,
       binNumber: 1,
@@ -66,21 +78,21 @@ export function classifyWeight(adc) {
       colorHex: '#258bff',
     };
   } else if (val < THRESHOLD_MEDIUM_HEAVY) {
-    // 0x55 - 0xAA: Bin 2 (Medium)
+    // 0x40 - 0x9F: Bin 2 (Medium)
     return {
       binIndex: 1,
       binNumber: 2,
       category: 'MEDIUM',
-      label: 'BIN 2 (MEDIUM, 2-5kg)',
+      label: 'BIN 2 (MEDIUM, 2-<5kg)',
       colorHex: '#ffad32',
     };
   } else {
-    // 0xAB - 0xFF: Bin 3 (Heavy)
+    // 0xA0 - 0xFF: Bin 3 (Heavy)
     return {
       binIndex: 2,
       binNumber: 3,
       category: 'HEAVY',
-      label: 'BIN 3 (HEAVY, >5kg)',
+      label: 'BIN 3 (HEAVY, 5-8kg)',
       colorHex: '#42e58a',
     };
   }

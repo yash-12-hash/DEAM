@@ -53,8 +53,8 @@ export class EffectsManager {
       { text: 'DIVERTER GATE 1\nPORT B: BIT 0', x: -L / 2 + SIM_CONFIG.POS_GATE_1 * L, y: H + 0.55, z: W / 2 + 0.15, color: '#38d9ff' },
       { text: 'DIVERTER GATE 2\nPORT B: BIT 1', x: -L / 2 + SIM_CONFIG.POS_GATE_2 * L, y: H + 0.55, z: W / 2 + 0.15, color: '#38d9ff' },
       { text: 'BIN 1\nLIGHT (<2kg)', x: -L / 2 + SIM_CONFIG.POS_GATE_1 * L, y: 1.05, z: -(W / 2 + 1.45), color: '#258bff' },
-      { text: 'BIN 2\nMEDIUM (2-5kg)', x: -L / 2 + SIM_CONFIG.POS_GATE_2 * L, y: 1.05, z: -(W / 2 + 1.45), color: '#ffad32' },
-      { text: 'BIN 3\nHEAVY (>5kg)', x: L / 2 + 0.85, y: 1.05, z: 0, color: '#42e58a' },
+      { text: 'BIN 2\nMEDIUM (2-<5kg)', x: -L / 2 + SIM_CONFIG.POS_GATE_2 * L, y: 1.05, z: -(W / 2 + 1.45), color: '#ffad32' },
+      { text: 'BIN 3\nHEAVY (5-8kg)', x: L / 2 + 0.85, y: 1.05, z: 0, color: '#42e58a' },
       { text: '8086 CONTROL\nCABINET', x: -2.0, y: 1.8, z: W / 2 + 1.5, color: '#38d9ff' },
     ];
 

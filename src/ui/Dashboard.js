@@ -8,6 +8,7 @@ import { RegisterPanel } from './RegisterPanel.js';
 import { AssemblyLog } from './AssemblyLog.js';
 import { MetricsPanel } from './MetricsPanel.js';
 import { Controls } from './Controls.js';
+import { DEAMMonitorPanel } from './DEAMMonitorPanel.js';
 import { formatTime } from '../utils/formatters.js';
 
 export class Dashboard {
@@ -50,7 +51,16 @@ export class Dashboard {
     const rightPanel = document.getElementById('rightPanel');
     this.metricsPanel = new MetricsPanel(rightPanel);
 
-    // 3. Bottom Controls Dock
+    // 3. DEAM Monitor Panel (CPU, Digital Logic, Fault Testing)
+    const deamPanel = document.getElementById('deamPanel');
+    if (deamPanel) {
+      this.deamPanel = new DEAMMonitorPanel(deamPanel, this.sim, () => {
+        this.lastUiRefresh = 0;
+        this.update(performance.now());
+      });
+    }
+
+    // 4. Bottom Controls Dock
     const dock = document.getElementById('bottomDock');
     this.controls = new Controls(dock, this.sim, this.cam);
   }
@@ -73,23 +83,40 @@ export class Dashboard {
       this.statusBadge.textContent = 'RUNNING';
     });
 
+    bus.on('simulation:fault', () => {
+      this.lastUiRefresh = 0;
+      this.update(performance.now());
+    });
+
+    bus.on('simulation:fault_cleared', () => {
+      this.lastUiRefresh = 0;
+      this.update(performance.now());
+    });
+
     bus.on('simulation:reset', () => {
       this.logPanel.clear();
-      this.logPanel.appendLog({ type: 'pc', text: 'MOV AX, 0100H / MOV IP, AX ; CPU Reset & Re-initialized' });
-      this.logPanel.appendLog({ type: 'bus', text: 'MOV AL, 89H / OUT 03H, AL   ; 8255 PPI Configured (Mode 0)' });
-      this.logPanel.appendLog({ type: 'bus', text: 'MOV AL, 01H / OUT 00H, AL   ; Conveyor Motor RUN' });
+      this.logPanel.syncWithCpu(this.sim.cpu);
+      this.lastUiRefresh = 0;
+      this.update(performance.now());
     });
   }
 
   _setupResponsiveDrawers() {
     const btnLeft = document.getElementById('btnToggleLeft');
+    const btnDeam = document.getElementById('btnToggleDeam');
     const btnRight = document.getElementById('btnToggleRight');
     const leftPanel = document.getElementById('leftPanel');
+    const deamPanel = document.getElementById('deamPanel');
     const rightPanel = document.getElementById('rightPanel');
 
     if (btnLeft && leftPanel) {
       btnLeft.addEventListener('click', () => {
         leftPanel.classList.toggle('open');
+      });
+    }
+    if (btnDeam && deamPanel) {
+      btnDeam.addEventListener('click', () => {
+        deamPanel.classList.toggle('open');
       });
     }
     if (btnRight && rightPanel) {
@@ -128,6 +155,12 @@ export class Dashboard {
       if (clock.isEmergencyStopped) {
         this.statusBadge.className = 'status-badge status-halt';
         this.statusBadge.textContent = 'EMERGENCY STOP';
+      } else if (this.sim.controller.faults.conveyorJam) {
+        this.statusBadge.className = 'status-badge status-halt';
+        this.statusBadge.textContent = 'FAULT: CONVEYOR JAM';
+      } else if (this.sim.controller.faults.gateFailure) {
+        this.statusBadge.className = 'status-badge status-halt';
+        this.statusBadge.textContent = 'FAULT: GATE FAILURE';
       } else if (clock.isPaused) {
         this.statusBadge.className = 'status-badge status-paused';
         this.statusBadge.textContent = 'PAUSED';
@@ -154,5 +187,10 @@ export class Dashboard {
       activePackages.length,
       lastAdc
     );
+
+    // 4. DEAM Monitor Panel
+    if (this.deamPanel) {
+      this.deamPanel.update();
+    }
   }
 }

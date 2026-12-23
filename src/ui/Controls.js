@@ -27,8 +27,8 @@ export class Controls {
       <select class="ctrl-btn" id="selectMode" style="appearance: none; padding-right: 18px; background: rgba(56, 217, 255, 0.08);">
         <option value="random" style="background: var(--bg-secondary);">RANDOM WEIGHT</option>
         <option value="light" style="background: var(--bg-secondary);">FORCE LIGHT (&lt;2kg)</option>
-        <option value="medium" style="background: var(--bg-secondary);">FORCE MEDIUM (2-5kg)</option>
-        <option value="heavy" style="background: var(--bg-secondary);">FORCE HEAVY (&gt;5kg)</option>
+        <option value="medium" style="background: var(--bg-secondary);">FORCE MEDIUM (2-&lt;5kg)</option>
+        <option value="heavy" style="background: var(--bg-secondary);">FORCE HEAVY (5-8kg)</option>
       </select>
 
       <div class="divider"></div>
@@ -212,6 +212,14 @@ export class Controls {
         case '0': this.elements.camButtons[5].click(); break;
       }
     });
+
+    // Keep bottom dock state buttons synced when paused/resumed from DEAM Monitor
+    if (this.sim.eventBus) {
+      this.sim.eventBus.on('simulation:paused', () => this._updateButtonStates());
+      this.sim.eventBus.on('simulation:resumed', () => this._updateButtonStates());
+      this.sim.eventBus.on('simulation:estop', () => this._updateButtonStates());
+      this.sim.eventBus.on('simulation:reset', () => this._updateButtonStates());
+    }
   }
 
   _updateButtonStates() {

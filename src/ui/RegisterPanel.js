@@ -125,15 +125,17 @@ export class RegisterPanel {
       this.elements.pwmDisplay.textContent = 'PWM 0%';
     }
 
-    // 5. Active Package & Routing
+    // 5. Active Package & Routing (reflects actual 8086 CPU assignment)
     if (activePackage) {
       this.elements.activePkgDisplay.textContent = activePackage.id;
-      if (activePackage.stage === 'APPROACHING_GATE' || activePackage.stage === 'DIVERTING' || activePackage.stage === 'BINNING') {
-        const binNames = ['BIN 1 (LIGHT <2kg)', 'BIN 2 (MEDIUM 2-5kg)', 'BIN 3 (HEAVY >5kg)'];
+      if (activePackage.sortFailed) {
+        this.elements.routeDisplay.innerHTML = '<span style="color: var(--red-int); font-weight: 700;">✗ SORT FAILED (GATE FAULT)</span>';
+      } else if (activePackage.classifiedByCpu && activePackage.assignedBin !== null) {
+        const binNames = ['BIN 1 (LIGHT <2kg)', 'BIN 2 (MEDIUM 2-<5kg)', 'BIN 3 (HEAVY 5-8kg)'];
         const binColors = ['var(--blue-cargo)', 'var(--amber-cargo)', 'var(--green-cargo)'];
-        this.elements.routeDisplay.innerHTML = `<span style="color: ${binColors[activePackage.targetBin]}; font-weight: 700;">→ ${binNames[activePackage.targetBin]}</span>`;
+        this.elements.routeDisplay.innerHTML = `<span style="color: ${binColors[activePackage.assignedBin]}; font-weight: 700;">→ ${binNames[activePackage.assignedBin]}</span>`;
       } else {
-        this.elements.routeDisplay.textContent = `PROCESSING (${activePackage.stage})`;
+        this.elements.routeDisplay.textContent = `AWAITING 8086 (${activePackage.stage})`;
       }
     } else {
       this.elements.activePkgDisplay.textContent = '—';

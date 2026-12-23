@@ -43,20 +43,20 @@ export const SIM_CONFIG = Object.freeze({
   // Simulated ADC0804 8-bit converter (0x00 - 0xFF = 0 - 255).
   // Simulated sensor scale maps 0x00 - 0xFF linearly to 0.00 kg - 8.00 kg.
   // Full scale: 8.0 kg / 255 ADC units = ~0.03137 kg/LSB.
-  // Educational classification boundaries:
-  // - Light:  0x00 to 0x54 (0.00 - 1.99 kg) -> Bin 1
-  // - Medium: 0x55 to 0xAA (2.00 - 4.99 kg) -> Bin 2
-  // - Heavy:  0xAB to 0xFF (5.00 - 8.00 kg) -> Bin 3
+  // Calibrated classification boundaries matching 2.00 kg and 5.00 kg:
+  // - Light:  0x00 to 0x3F (0.00 - 1.98 kg, < 2 kg)      -> Bin 1
+  // - Medium: 0x40 to 0x9F (2.01 - 4.99 kg, 2 to < 5 kg) -> Bin 2
+  // - Heavy:  0xA0 to 0xFF (5.02 - 8.00 kg, 5 to 8 kg)   -> Bin 3
   WEIGHT_CALIBRATION: Object.freeze({
     MAX_KG: 8.0,
     ADC_LIGHT_MIN: 0x00,
-    ADC_LIGHT_MAX: 0x54,
-    ADC_MEDIUM_MIN: 0x55,
-    ADC_MEDIUM_MAX: 0xAA,
-    ADC_HEAVY_MIN: 0xAB,
+    ADC_LIGHT_MAX: 0x3F,
+    ADC_MEDIUM_MIN: 0x40,
+    ADC_MEDIUM_MAX: 0x9F,
+    ADC_HEAVY_MIN: 0xA0,
     ADC_HEAVY_MAX: 0xFF,
-    THRESHOLD_LIGHT_MEDIUM: 0x55,
-    THRESHOLD_MEDIUM_HEAVY: 0xAB,
+    THRESHOLD_LIGHT_MEDIUM: 0x40,
+    THRESHOLD_MEDIUM_HEAVY: 0xA0,
   }),
 
   // Hardware I/O Port Map (8086 I/O space)
@@ -78,8 +78,9 @@ export const SIM_CONFIG = Object.freeze({
   }),
 
   PPI_PORT_B_BITS: Object.freeze({
-    GATE_1_OPEN: 0x01,    // Bit 0: Diverter Gate 1 Solenoid Energize
-    GATE_2_OPEN: 0x02,    // Bit 1: Diverter Gate 2 Solenoid Energize
+    GATE_1_OPEN: 0x01,    // Bit 0: Diverter Gate 1 Solenoid Energize (Light / Bin 1)
+    GATE_2_OPEN: 0x02,    // Bit 1: Diverter Gate 2 Solenoid Energize (Medium / Bin 2)
+    ROUTE_BIN_3: 0x04,    // Bit 2: Straight Run-Off to Bin 3 (Heavy, gates closed)
   }),
 
   PPI_PORT_C_BITS: Object.freeze({
@@ -87,6 +88,8 @@ export const SIM_CONFIG = Object.freeze({
     ADC_INTR: 0x02,       // Bit 1: ADC0804 INTR conversion complete (active low)
     GATE_1_OPENED: 0x04,  // Bit 2: Gate 1 limit switch closed
     GATE_2_OPENED: 0x08,  // Bit 3: Gate 2 limit switch closed
+    CONVEYOR_JAM: 0x10,   // Bit 4: Conveyor jam fault sensor active
+    GATE_FAILURE: 0x20,   // Bit 5: Diverter gate failure fault active
     ESTOP_SIGNAL: 0x80,   // Bit 7: Emergency stop active
   }),
 

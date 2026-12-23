@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Simulation } from '../src/core/Simulation.js';
 import { SimulationState } from '../src/core/SimulationState.js';
-import { PACKAGE_STAGE } from '../src/simulation/Package.js';
+import { PACKAGE_STAGE, Package } from '../src/simulation/Package.js';
 
 describe('Sorting Simulation Full Lifecycle & Controls', () => {
   beforeEach(() => {
@@ -175,5 +175,147 @@ describe('Sorting Simulation Full Lifecycle & Controls', () => {
     expect(sim.state.totalCompleted).toBe(0);
     expect(sim.state.recentHistory.length).toBe(0);
     expect(sim.clock.simTimeMs).toBe(0);
+  });
+
+  it('routes boundary ADC packages (3FH, 40H, 41H, 9FH, A0H, A1H) strictly via 8086 assembly execution', () => {
+    const boundaryCases = [
+      { adc: 0x3F, expectedBin: 0, expectedCat: 'LIGHT' },  // 1.98 kg (< 2 kg)
+      { adc: 0x40, expectedBin: 1, expectedCat: 'MEDIUM' }, // 2.01 kg (at 2 kg)
+      { adc: 0x41, expectedBin: 1, expectedCat: 'MEDIUM' }, // 2.04 kg (> 2 kg)
+      { adc: 0x9F, expectedBin: 1, expectedCat: 'MEDIUM' }, // 4.99 kg (< 5 kg)
+      { adc: 0xA0, expectedBin: 2, expectedCat: 'HEAVY' },  // 5.02 kg (at 5 kg)
+      { adc: 0xA1, expectedBin: 2, expectedCat: 'HEAVY' },  // 5.05 kg (> 5 kg)
+    ];
+
+    for (const testCase of boundaryCases) {
+      if (SimulationState._fallbackStorage) {
+        SimulationState._fallbackStorage.clear();
+      }
+      const sim = new Simulation();
+      sim.setSpeed(2.5);
+      const pkg = new Package({ id: `BND-${testCase.adc}`, adcValue: testCase.adc });
+      pkg.transitionTo(PACKAGE_STAGE.ENTERING);
+      sim.packageQueue.add(pkg);
+
+      expect(pkg.assignedBin).toBeNull();
+      expect(pkg.classifiedByCpu).toBe(false);
+
+      let ticks = 0;
+      while (!pkg.isCompleted && ticks < 400) {
+        sim.tick(50);
+        ticks++;
+      }
+
+      expect(pkg.isCompleted).toBe(true);
+      expect(pkg.classifiedByCpu).toBe(true);
+      expect(pkg.assignedBin).toBe(testCase.expectedBin);
+      expect(pkg.assignedCategory).toBe(testCase.expectedCat);
+      expect(sim.state.bins[testCase.expectedBin]).toBe(1);
+    }
+  });
+
+  it('supports Break-on-Sort-ISR pause and single-instruction stepping via 8086 CPU', () => {
+    const sim = new Simulation();
+    sim.setBreakOnSortIsr(true);
+
+    const pkg = sim.spawn('medium', true).package;
+    expect(pkg.assignedBin).toBeNull();
+
+    // Advance until auto-pause at INT 09H (IP = 0x0300)
+    let guard = 0;
+    while (!sim.clock.isPaused && guard < 200) {
+      sim.tick(50);
+      guard++;
+    }
+
+    expect(sim.clock.isPaused).toBe(true);
+    expect(sim.cpu.registers.IP).toBe(0x0300);
+    expect(pkg.assignedBin).toBeNull(); // Still unclassified before OUT 01H, AL executes
+
+    // Step one instruction at a time through INT 09H until IRET returns to HLT
+    let steps = 0;
+    while (!sim.cpu.halted && steps < 20) {
+      if (sim.cpu.registers.IP === 0x0321) {
+        // Right before OUT 01H, AL executes, package must STILL not be assigned
+        expect(pkg.assignedBin).toBeNull();
+      }
+      sim.stepCpu();
+      steps++;
+    }
+
+    expect(sim.cpu.halted).toBe(true);
+    expect(pkg.classifiedByCpu).toBe(true);
+    expect(pkg.assignedBin).toBe(1); // Medium -> Bin 2
+    expect(sim.ppi.readPortB()).toBe(0x02);
+  });
+
+  it('handles Conveyor Jam fault and blocks motor restore until Reset Fault is called', () => {
+    const sim = new Simulation();
+    const pkg = sim.spawn('light', true).package;
+    sim.tick(200);
+    const progressBeforeJam = pkg.progress;
+
+    // Trigger Conveyor Jam
+    const jamRes = sim.simulateConveyorJam();
+    expect(jamRes.success).toBe(true);
+    expect(sim.controller.faults.conveyorJam).toBe(true);
+    expect(sim.conveyor.isMotorRunning).toBe(false);
+    expect(sim.controller.faults.message).toContain('CONVEYOR JAM');
+
+    // Belt must not advance while jammed
+    sim.tick(500);
+    expect(pkg.progress).toBe(progressBeforeJam);
+
+    // Normal resume must NOT clear jam or restart motor
+    sim.resume();
+    expect(sim.conveyor.isMotorRunning).toBe(false);
+    sim.tick(500);
+    expect(pkg.progress).toBe(progressBeforeJam);
+
+    // Reset Fault clears jam and restores operation
+    const resetRes = sim.resetFault();
+    expect(resetRes.success).toBe(true);
+    expect(sim.controller.hasActiveFault).toBe(false);
+    expect(sim.conveyor.isMotorRunning).toBe(true);
+
+    sim.tick(200);
+    expect(pkg.progress).toBeGreaterThan(progressBeforeJam);
+  });
+
+  it('handles Gate Failure fault by preventing package completion and restores after Reset Fault', () => {
+    const sim = new Simulation();
+    sim.setSpeed(2.5);
+    const pkg = sim.spawn('light', true).package;
+
+    sim.simulateGateFailure();
+    expect(sim.controller.faults.gateFailure).toBe(true);
+
+    // Run until package reaches gate and fails
+    let ticks = 0;
+    while (pkg.stage !== PACKAGE_STAGE.SORT_FAILED && ticks < 300) {
+      sim.tick(50);
+      ticks++;
+    }
+
+    expect(pkg.stage).toBe(PACKAGE_STAGE.SORT_FAILED);
+    expect(pkg.sortFailed).toBe(true);
+    expect(sim.state.totalCompleted).toBe(0);
+    expect(sim.state.bins).toEqual([0, 0, 0]);
+
+    // Reset Fault clears fault and removes failed package without counting it
+    sim.resetFault();
+    expect(sim.controller.hasActiveFault).toBe(false);
+    expect(sim.state.totalCompleted).toBe(0);
+
+    // Subsequent package sorts normally into Bin 1
+    const pkg2 = sim.spawn('light', true).package;
+    ticks = 0;
+    while (!pkg2.isCompleted && ticks < 400) {
+      sim.tick(50);
+      ticks++;
+    }
+    expect(pkg2.isCompleted).toBe(true);
+    expect(sim.state.bins[0]).toBe(1);
+    expect(sim.state.totalCompleted).toBe(1);
   });
 });

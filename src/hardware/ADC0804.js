@@ -28,6 +28,7 @@ export class ADC0804 {
     this.targetConversionDurationMs = SIM_CONFIG.ADC_CONVERSION_TIME_MS;
     this.currentPackage = null;
     this.intrLine = false; // Active low in real hardware; modeled as boolean active flag
+    this.hasValidResult = false;
   }
 
   reset() {
@@ -37,6 +38,7 @@ export class ADC0804 {
     this.conversionTimerMs = 0;
     this.currentPackage = null;
     this.intrLine = false;
+    this.hasValidResult = false;
   }
 
   /**
@@ -87,6 +89,7 @@ export class ADC0804 {
       this.state = ADC_STATE.RESULT_READY;
       this.digitalOutput = this.analogInputVolts & 0xFF;
       this.intrLine = true; // INTR asserted (conversion complete)
+      this.hasValidResult = true;
 
       if (this.eventBus) {
         this.eventBus.emit('adc:complete', {

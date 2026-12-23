@@ -56,8 +56,16 @@ export class Simulation {
       packageFactory: this.packageFactory,
     });
 
-    // Boot CPU
-    this.cpu.step(); // Execute peripheral initialization
+    // Boot CPU through initialization instructions (0x0100..0x0109 HLT)
+    this._bootCpu();
+  }
+
+  _bootCpu() {
+    let steps = 0;
+    while (!this.cpu.halted && steps < 16) {
+      if (!this.cpu.step()) break;
+      steps++;
+    }
   }
 
   /**
@@ -107,11 +115,31 @@ export class Simulation {
     this.controller.triggerEmergencyStop();
   }
 
+  stepCpu() {
+    return this.controller.stepCpuInstruction();
+  }
+
+  setBreakOnSortIsr(enabled) {
+    this.controller.breakOnSortIsr = Boolean(enabled);
+  }
+
+  simulateConveyorJam() {
+    return this.controller.simulateConveyorJam();
+  }
+
+  simulateGateFailure() {
+    return this.controller.simulateGateFailure();
+  }
+
+  resetFault() {
+    return this.controller.resetFault();
+  }
+
   reset(clearPersisted = false) {
     this.controller.resetSimulation(clearPersisted);
-    // Reload program into fresh CPU
+    // Reload program into fresh CPU and run initialization sequence
     const program = createSortingAssemblyProgram();
     this.cpu.loadProgram(program);
-    this.cpu.step();
+    this._bootCpu();
   }
 }

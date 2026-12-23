@@ -54,24 +54,6 @@ class App {
     // 3. Initialize Dashboard UI
     this.dashboard = new Dashboard(this.simulation, this.cameraController);
 
-    // Initial log messages
-    this.simulation.cpu.addLog({
-      type: 'pc',
-      text: 'MOV AX, 0100H / MOV IP, AX           ; Entry point offset CS:0800 IP:0100',
-    });
-    this.simulation.cpu.addLog({
-      type: 'bus',
-      text: 'MOV AL, 89H / OUT 03H, AL             ; 8255 PPI: Mode 0 (Port A/B Out, Port C In)',
-    });
-    this.simulation.cpu.addLog({
-      type: 'bus',
-      text: 'MOV AL, 01H / OUT 00H, AL             ; Belt Motor RUN (Port A bit 0 = 1)',
-    });
-    this.simulation.cpu.addLog({
-      type: 'done',
-      text: '; 8086 Industrial Sorting Core v2.0 online and running',
-    });
-
     // 4. Start Loading Sequence Diagnostic Animation
     this._runLoadingSequence(() => {
       // 5. Start Unified Animation Loop

@@ -98,23 +98,19 @@ export class PackageRenderer {
     labelMesh.position.set(0, 0, d / 2 + 0.003);
     grp.add(labelMesh);
 
-    // 4. Weight Category Indicator LED Sphere
-    const ledColor =
-      pkg.targetBin === 0
-        ? SIM_CONFIG.COLORS.blueCargo
-        : pkg.targetBin === 1
-        ? SIM_CONFIG.COLORS.amberCargo
-        : SIM_CONFIG.COLORS.greenCargo;
+    // 4. Weight Category Indicator LED Sphere (neutral until 8086 classifies)
+    const ledColor = 0x475569;
 
     const ledMesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.02, 8, 8),
       new THREE.MeshStandardMaterial({
         color: ledColor,
         emissive: ledColor,
-        emissiveIntensity: 1.5,
+        emissiveIntensity: 0.4,
       })
     );
     ledMesh.position.set(w / 2 - 0.035, h / 2 + 0.015, 0);
+    grp.userData.ledMesh = ledMesh;
     grp.add(ledMesh);
 
     // 5. Heavy Category Steel Corner Reinforcements
@@ -165,6 +161,28 @@ export class PackageRenderer {
 
       // Update position
       mesh.position.set(pkg.position.x, pkg.position.y, pkg.position.z);
+
+      // Update status LED from actual 8086 classification / fault state
+      const ledMesh = mesh.userData.ledMesh;
+      if (ledMesh && ledMesh.material) {
+        let ledColor = 0x475569;
+        let emissiveIntensity = 0.4;
+        if (pkg.sortFailed) {
+          ledColor = SIM_CONFIG.COLORS.redInt;
+          emissiveIntensity = 2.0;
+        } else if (pkg.classifiedByCpu && pkg.assignedBin !== null) {
+          ledColor =
+            pkg.assignedBin === 0
+              ? SIM_CONFIG.COLORS.blueCargo
+              : pkg.assignedBin === 1
+              ? SIM_CONFIG.COLORS.amberCargo
+              : SIM_CONFIG.COLORS.greenCargo;
+          emissiveIntensity = 1.5;
+        }
+        ledMesh.material.color.setHex(ledColor);
+        ledMesh.material.emissive.setHex(ledColor);
+        ledMesh.material.emissiveIntensity = emissiveIntensity;
+      }
     }
 
     // Remove meshes for packages that are no longer active

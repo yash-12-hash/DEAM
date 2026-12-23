@@ -29,7 +29,7 @@ export class MetricsPanel {
             <span style="font-size: 9px; font-weight: 700; color: var(--blue-cargo);">BIN 1 — LIGHT</span>
             <span style="font-size: 16px; font-weight: 800; color: var(--blue-cargo); font-family: var(--font-mono);" id="b1Count">0</span>
           </div>
-          <div style="font-size: 8px; font-family: var(--font-mono); color: var(--text-muted);">ADC 00H–54H · &lt;2.0 kg</div>
+          <div style="font-size: 8px; font-family: var(--font-mono); color: var(--text-muted);">ADC 00H–3FH · &lt;2.0 kg</div>
           <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px;">
             <span style="font-size: 9px; font-family: var(--font-mono); color: var(--text-dim);" id="b1Percent">0%</span>
             <div style="width: 100px; height: 4px; background: rgba(0,0,0,0.5); border-radius: 2px; overflow: hidden;">
@@ -44,7 +44,7 @@ export class MetricsPanel {
             <span style="font-size: 9px; font-weight: 700; color: var(--amber-cargo);">BIN 2 — MEDIUM</span>
             <span style="font-size: 16px; font-weight: 800; color: var(--amber-cargo); font-family: var(--font-mono);" id="b2Count">0</span>
           </div>
-          <div style="font-size: 8px; font-family: var(--font-mono); color: var(--text-muted);">ADC 55H–AAH · 2.0–5.0 kg</div>
+          <div style="font-size: 8px; font-family: var(--font-mono); color: var(--text-muted);">ADC 40H–9FH · 2.0–&lt;5.0 kg</div>
           <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px;">
             <span style="font-size: 9px; font-family: var(--font-mono); color: var(--text-dim);" id="b2Percent">0%</span>
             <div style="width: 100px; height: 4px; background: rgba(0,0,0,0.5); border-radius: 2px; overflow: hidden;">
@@ -59,7 +59,7 @@ export class MetricsPanel {
             <span style="font-size: 9px; font-weight: 700; color: var(--green-cargo);">BIN 3 — HEAVY</span>
             <span style="font-size: 16px; font-weight: 800; color: var(--green-cargo); font-family: var(--font-mono);" id="b3Count">0</span>
           </div>
-          <div style="font-size: 8px; font-family: var(--font-mono); color: var(--text-muted);">ADC ABH–FFH · &gt;5.0 kg</div>
+          <div style="font-size: 8px; font-family: var(--font-mono); color: var(--text-muted);">ADC A0H–FFH · 5.0–8.0 kg</div>
           <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px;">
             <span style="font-size: 9px; font-family: var(--font-mono); color: var(--text-dim);" id="b3Percent">0%</span>
             <div style="width: 100px; height: 4px; background: rgba(0,0,0,0.5); border-radius: 2px; overflow: hidden;">
